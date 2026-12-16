@@ -1,16 +1,16 @@
 ---
 title: "Quickstart"
-description: "Authenticate and make your first Videobase API request."
+description: "Authenticate and make your first VideoBase API request."
 ---
 
-Use your API key to retrieve your Videobase account details.
+Use your API key to retrieve your VideoBase account details.
 
 ## Prerequisites
 
 You need:
 
-- A Videobase account
-- The 16-character API key generated from your account page
+- A VideoBase account
+- Your 16-character API key from [**Settings > Account**](https://dash.videobase.com/settings)
 
 <Warning>
   Keep your API key on your server. Do not expose it in browser code, public repositories, logs, or shared screenshots.
@@ -18,7 +18,7 @@ You need:
 
 ## Make a request
 
-Replace `YOUR_API_KEY` with your key.
+Set the `VIDEOBASE_API_KEY` environment variable to your key, then run one of these examples.
 
 <CodeGroup>
 
@@ -26,7 +26,7 @@ Replace `YOUR_API_KEY` with your key.
 curl --request GET \
   --url https://api.videobase.com/v1/account \
   --header "Accept: application/json" \
-  --header "X-Api-Key: YOUR_API_KEY"
+  --header "X-Api-Key: $VIDEOBASE_API_KEY"
 ```
 
 ```javascript JavaScript
@@ -40,10 +40,35 @@ const response = await fetch("https://api.videobase.com/v1/account", {
 const data = await response.json();
 
 if (!response.ok) {
-  throw new Error(data.message ?? `Videobase request failed (${response.status})`);
+  throw new Error(data.message ?? `VideoBase request failed (${response.status})`);
 }
 
 console.log(data);
+```
+
+```typescript TypeScript
+interface Account {
+  email: string;
+  balance: string | number;
+  premiumExpire: string | null;
+  isPremium: boolean;
+  storage: { total: number; used: number; left: number };
+}
+
+const response = await fetch("https://api.videobase.com/v1/account", {
+  headers: {
+    Accept: "application/json",
+    "X-Api-Key": process.env.VIDEOBASE_API_KEY ?? "",
+  },
+});
+
+if (!response.ok) {
+  const error = (await response.json()) as { message: string };
+  throw new Error(error.message);
+}
+
+const account = (await response.json()) as Account;
+console.log(account.email, account.storage.left);
 ```
 
 ```python Python
@@ -61,9 +86,178 @@ response = requests.get(
 data = response.json()
 
 if not response.ok:
-    raise RuntimeError(data.get("message", f"Videobase request failed ({response.status_code})"))
+    raise RuntimeError(data.get("message", f"VideoBase request failed ({response.status_code})"))
 
 print(data)
+```
+
+```php PHP
+<?php
+
+$request = curl_init('https://api.videobase.com/v1/account');
+curl_setopt_array($request, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT => 30,
+    CURLOPT_HTTPHEADER => [
+        'Accept: application/json',
+        'X-Api-Key: ' . getenv('VIDEOBASE_API_KEY'),
+    ],
+]);
+
+$body = curl_exec($request);
+if ($body === false) {
+    throw new RuntimeException(curl_error($request));
+}
+
+$data = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+if (curl_getinfo($request, CURLINFO_RESPONSE_CODE) !== 200) {
+    throw new RuntimeException($data['message']);
+}
+
+print_r($data);
+```
+
+```go Go
+package main
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"time"
+)
+
+func main() {
+	request, err := http.NewRequest(http.MethodGet, "https://api.videobase.com/v1/account", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("X-Api-Key", os.Getenv("VIDEOBASE_API_KEY"))
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		log.Fatalf("VideoBase request failed: %s", body)
+	}
+
+	fmt.Println(string(body))
+}
+```
+
+```ruby Ruby
+require "json"
+require "net/http"
+
+uri = URI("https://api.videobase.com/v1/account")
+response = Net::HTTP.get_response(uri, {
+  "Accept" => "application/json",
+  "X-Api-Key" => ENV.fetch("VIDEOBASE_API_KEY")
+})
+data = JSON.parse(response.body)
+
+raise data["message"] unless response.is_a?(Net::HTTPSuccess)
+
+puts data
+```
+
+```java Java
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.videobase.com/v1/account"))
+            .header("Accept", "application/json")
+            .header("X-Api-Key", System.getenv("VIDEOBASE_API_KEY"))
+            .build();
+
+        HttpResponse<String> response = HttpClient.newHttpClient()
+            .send(request, HttpResponse.BodyHandlers.ofString());
+
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("VideoBase request failed: " + response.body());
+        }
+
+        System.out.println(response.body());
+    }
+}
+```
+
+```csharp C#
+using System;
+using System.Net.Http;
+
+using var client = new HttpClient();
+client.DefaultRequestHeaders.Add("Accept", "application/json");
+client.DefaultRequestHeaders.Add("X-Api-Key", Environment.GetEnvironmentVariable("VIDEOBASE_API_KEY"));
+
+using var response = await client.GetAsync("https://api.videobase.com/v1/account");
+var body = await response.Content.ReadAsStringAsync();
+
+if (!response.IsSuccessStatusCode)
+{
+    throw new InvalidOperationException($"VideoBase request failed: {body}");
+}
+
+Console.WriteLine(body);
+```
+
+```kotlin Kotlin
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+
+fun main() {
+    val request = HttpRequest.newBuilder(URI.create("https://api.videobase.com/v1/account"))
+        .header("Accept", "application/json")
+        .header("X-Api-Key", System.getenv("VIDEOBASE_API_KEY"))
+        .build()
+
+    val response = HttpClient.newHttpClient()
+        .send(request, HttpResponse.BodyHandlers.ofString())
+
+    check(response.statusCode() == 200) { "VideoBase request failed: ${response.body()}" }
+
+    println(response.body())
+}
+```
+
+```rust Rust
+use std::{env, error::Error};
+
+// Cargo.toml: reqwest = { version = "0.12", features = ["blocking"] }
+fn main() -> Result<(), Box<dyn Error>> {
+    let response = reqwest::blocking::Client::new()
+        .get("https://api.videobase.com/v1/account")
+        .header("Accept", "application/json")
+        .header("X-Api-Key", env::var("VIDEOBASE_API_KEY")?)
+        .send()?;
+
+    let status = response.status();
+    let body = response.text()?;
+
+    if !status.is_success() {
+        return Err(format!("VideoBase request failed: {body}").into());
+    }
+
+    println!("{body}");
+    Ok(())
+}
 ```
 
 </CodeGroup>
@@ -77,22 +271,25 @@ A successful request returns account data:
   "premiumExpire": "2026-12-31 23:59:59",
   "isPremium": true,
   "storage": {
-    "total": "Unlimited",
+    "total": 1073741824,
     "used": 1048576,
-    "left": "Unlimited"
+    "left": 1072693248
   }
 }
 ```
 
-Storage values are in KB. Premium accounts return `"Unlimited"` for `storage.total` and `storage.left`.
+Storage values are in KB. `storage.total` comes from your account's tier.
 
 ## Next steps
 
 <CardGroup cols={2}>
+  <Card title="Upload a video" icon="cloud-arrow-up" href="/api-reference/upload-video">
+    Send a file from your server to VideoBase.
+  </Card>
   <Card title="Browse the API reference" icon="square-terminal" href="/api-reference/overview">
     Explore account, upload, folder, video, and subtitle operations.
   </Card>
   <Card title="Handle errors" icon="triangle-exclamation" href="/api-reference/errors">
-    Learn the current HTTP status and error body contract.
+    Learn the HTTP status and error body that failed requests return.
   </Card>
 </CardGroup>

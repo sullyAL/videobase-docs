@@ -1,9 +1,9 @@
 ---
 title: "API overview"
-description: "Understand the Videobase API base URL, formats, identifiers, pagination, and upload flow."
+description: "Understand the VideoBase API base URL, formats, identifiers, pagination, and upload flow."
 ---
 
-The Videobase API uses resource-oriented endpoints under a versioned base URL.
+The VideoBase API uses resource-oriented endpoints under a versioned base URL.
 
 ```text
 https://api.videobase.com/v1
@@ -14,11 +14,15 @@ https://api.videobase.com/v1
 - Send your API key in the `X-Api-Key` header.
 - Send JSON request bodies with `Content-Type: application/json`.
 - Use `multipart/form-data` for thumbnail and subtitle file uploads.
-- The API returns JSON for both successful requests and application errors.
+- The API returns JSON for successful requests and for [errors](/api-reference/errors).
 
 ## Identifiers
 
-Video IDs are 12-character word strings. Folder IDs are positive integers. Remote-upload IDs use the same 12-character format as video IDs.
+Video IDs are 12-character word strings. Folder IDs are positive integers. A remote upload has a 12-character ID, which becomes the video ID when the import finishes.
+
+## Names
+
+Video and folder names are stored with `<`, `>`, `"`, `(`, and `)` as HTML entities, so `Trip (2026)` can come back as `Trip &#40;2026&#41;`. Decode entities before you display or compare names.
 
 ## Pagination
 
@@ -35,7 +39,7 @@ List operations use one-based pages. Responses include:
       Requested number of records per page.
     </ResponseField>
     <ResponseField name="total" type="integer" required>
-      Total number of matching records, except that the video-list total currently counts every video in the folder before applying `search`.
+      Total number of records. The video list counts every video in the folder, including those that do not match `search`.
     </ResponseField>
   </Expandable>
 </ResponseField>
@@ -44,14 +48,15 @@ Parameter names differ on one legacy operation: DMCA reports accepts `per_page`,
 
 ## Upload flow
 
-`GET /v1/upload` selects an available file server and returns its base URL plus an opaque upload session. File transfer runs on the selected file server, not on `api.videobase.com`.
+`GET /v1/upload` selects an available file server and returns its base URL with an upload session. You then send the file to that server, not to `api.videobase.com`. See [Upload a video](/api-reference/upload-video) for the full flow and examples.
 
-Treat the returned session as a secret. It contains upload authorization and is intended only for the selected upload service.
+The session contains your API key. Treat it as a secret and do not log it.
 
-Remote uploads are separate. Use `POST /v1/upload/url` to queue a publicly reachable HTTP or HTTPS URL, then poll `GET /v1/upload/url/status`.
+Remote uploads are separate. Use `POST /v1/upload/url` to queue a publicly reachable HTTP or HTTPS URL, then poll `GET /v1/upload/url/status`. A finished import leaves the queue, so that operation returns `Upload not found`. Request `GET /v1/videos/info` with the same ID to get the video.
 
-## Dates and sizes
+## Formats and units
 
+- Subtitle languages are two-letter ISO 639-1 codes, such as `en` or `de`.
 - Timestamps use `YYYY-MM-DD HH:mm:ss` in server time unless a field says otherwise.
 - Account storage values are in KB.
 - Video and remote-upload byte counts are bytes.

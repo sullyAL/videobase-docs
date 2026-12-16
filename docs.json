@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
-  "name": "Videobase Developer Docs",
+  "name": "VideoBase Developer Docs",
   "colors": {
     "primary": "#0084d1",
     "light": "#0084d1",
@@ -26,6 +26,7 @@
             "pages": [
               "api-reference/overview",
               "api-reference/authentication",
+              "api-reference/upload-video",
               "api-reference/errors"
             ]
           }
@@ -64,7 +65,16 @@
       "languages": [
         "curl",
         "javascript",
-        "python"
+        "typescript",
+        "python",
+        "php",
+        "go",
+        "ruby",
+        "java",
+        "csharp",
+        "kotlin",
+        "swift",
+        "rust"
       ],
       "defaults": "required"
     }

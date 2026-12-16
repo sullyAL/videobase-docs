@@ -1,9 +1,9 @@
 ---
-title: "Videobase developer API"
-description: "Upload, organize, and manage Videobase videos from your application."
+title: "VideoBase developer API"
+description: "Upload, organize, and manage VideoBase videos from your application."
 ---
 
-The Videobase API lets you manage your account, videos, folders, remote uploads, thumbnails, and subtitles.
+The VideoBase API lets you manage your account, videos, folders, remote uploads, thumbnails, and subtitles.
 
 Send requests to:
 
@@ -15,7 +15,10 @@ Authenticate each request with your 16-character API key in the `X-Api-Key` head
 
 <CardGroup cols={2}>
   <Card title="Make your first request" icon="rocket" href="/quickstart">
-    Retrieve your account details with cURL, JavaScript, or Python.
+    Retrieve your account details in cURL, JavaScript, Python, PHP, Go, and more.
+  </Card>
+  <Card title="Upload a video" icon="cloud-arrow-up" href="/api-reference/upload-video">
+    Send a file from your server to VideoBase.
   </Card>
   <Card title="Authentication" icon="key" href="/api-reference/authentication">
     Find your API key and send it safely.
@@ -24,17 +27,17 @@ Authenticate each request with your 16-character API key in the `X-Api-Key` head
     Learn the request, pagination, and resource conventions.
   </Card>
   <Card title="Error handling" icon="triangle-exclamation" href="/api-reference/errors">
-    Handle Videobase error responses consistently.
+    Handle VideoBase error responses consistently.
   </Card>
 </CardGroup>
 
 ## Available resources
 
-- **Account** — Read account details, earnings reports, and DMCA reports.
-- **Uploads** — Request an upload target, copy a video, or import a remote URL.
-- **Folders** — List, create, and rename folders.
-- **Videos** — List videos, retrieve metadata, rename videos, set intro skipping, and manage thumbnails.
-- **Subtitles** — Upload subtitle files or import subtitles from a URL.
+- **Account**: Read account details, earnings reports, and DMCA reports.
+- **Uploads**: Upload a file, copy a video, or import a remote URL.
+- **Folders**: List, create, rename, and delete folders.
+- **Videos**: List, rename, and move videos, check encoding status, set intro skipping, and upload custom thumbnails.
+- **Subtitles**: List, upload, import, and delete subtitles.
 
 <Note>
   Version 1 is available under `/v1`. The API does not currently publish a separate version lifecycle or deprecation schedule.

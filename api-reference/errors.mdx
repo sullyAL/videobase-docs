@@ -1,9 +1,9 @@
 ---
 title: "Error handling"
-description: "Handle Videobase API failures and the current HTTP error contract."
+description: "Read VideoBase API error responses and decide when to retry."
 ---
 
-Successful operations return HTTP `200`. The current v1 backend returns HTTP `500` for all application-level failures, including invalid authentication, validation errors, missing resources, rate limits, and unavailable features.
+Successful operations return HTTP `200`. Failed operations return HTTP `500` for every kind of failure, including invalid authentication, validation errors, missing resources, rate limits, and unavailable features.
 
 ```json
 {
@@ -23,20 +23,26 @@ Successful operations return HTTP `200`. The current v1 backend returns HTTP `50
 </ResponseField>
 
 <ResponseField name="status" type="integer" required>
-  Always `500` for errors emitted by the current public API helper.
+  Always `500`.
 </ResponseField>
+
+A request body that is not valid JSON, or an unexpected server failure, can return an HTML page instead of this object. Check that the response parses as JSON before you read `message`.
 
 ## Retry guidance
 
 - Fix the request before retrying validation messages such as `No file id provided` or `Invalid folder`.
 - Ask the account owner to regenerate or verify the key after `Invalid API Key`.
-- Retry `Too many requests!` only after the thumbnail limit window has passed. Thumbnail updates allow at most three attempts per minute.
+- Wait a minute before you retry after `Too many requests!`. An account can upload 3 thumbnails and delete 12 subtitles per minute.
 - Poll remote-upload status instead of repeatedly submitting the same URL. Duplicate queued URLs return `URL already in queue`.
 - Use bounded retries with backoff only for transport failures and temporary upstream errors.
 
 ## Example handler
 
-```javascript
+These helpers send the API key, read the error message, and cope with responses that are not JSON.
+
+<CodeGroup>
+
+```javascript JavaScript
 async function videobaseRequest(path, options = {}) {
   const response = await fetch(`https://api.videobase.com/v1${path}`, {
     ...options,
@@ -47,12 +53,153 @@ async function videobaseRequest(path, options = {}) {
     },
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
 
-  if (!response.ok) {
-    throw new Error(data.message ?? `Videobase request failed (${response.status})`);
+  if (!response.ok || !data) {
+    throw new Error(data?.message ?? `VideoBase request failed (${response.status})`);
   }
 
   return data;
 }
 ```
+
+```typescript TypeScript
+async function videobaseRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set("Accept", "application/json");
+  headers.set("X-Api-Key", process.env.VIDEOBASE_API_KEY ?? "");
+
+  const response = await fetch(`https://api.videobase.com/v1${path}`, { ...options, headers });
+  const data = (await response.json().catch(() => null)) as (T & { message?: string }) | null;
+
+  if (!response.ok || !data) {
+    throw new Error(data?.message ?? `VideoBase request failed (${response.status})`);
+  }
+
+  return data;
+}
+```
+
+```python Python
+import os
+import requests
+
+
+class VideoBaseError(Exception):
+    pass
+
+
+def videobase_request(method, path, **options):
+    response = requests.request(
+        method,
+        f"https://api.videobase.com/v1{path}",
+        headers={"Accept": "application/json", "X-Api-Key": os.environ["VIDEOBASE_API_KEY"]},
+        timeout=30,
+        **options,
+    )
+
+    try:
+        data = response.json()
+    except requests.exceptions.JSONDecodeError:
+        data = {}
+
+    if not response.ok or not data:
+        raise VideoBaseError(data.get("message", f"VideoBase request failed ({response.status_code})"))
+
+    return data
+```
+
+```php PHP
+<?php
+
+function videobaseRequest(string $method, string $path, ?array $body = null): array
+{
+    $headers = ['Accept: application/json', 'X-Api-Key: ' . getenv('VIDEOBASE_API_KEY')];
+    $request = curl_init('https://api.videobase.com/v1' . $path);
+    curl_setopt_array($request, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30]);
+
+    if ($body !== null) {
+        $headers[] = 'Content-Type: application/json';
+        curl_setopt($request, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
+    }
+    curl_setopt($request, CURLOPT_HTTPHEADER, $headers);
+
+    $data = json_decode((string) curl_exec($request), true);
+    $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+
+    if ($status !== 200 || !is_array($data)) {
+        throw new RuntimeException($data['message'] ?? "VideoBase request failed ($status)");
+    }
+
+    return $data;
+}
+```
+
+```go Go
+package videobase
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+)
+
+func Request(method, path string, body io.Reader, result any) error {
+	request, err := http.NewRequest(method, "https://api.videobase.com/v1"+path, body)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("X-Api-Key", os.Getenv("VIDEOBASE_API_KEY"))
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		var failure struct{ Message string }
+		if json.NewDecoder(response.Body).Decode(&failure) != nil || failure.Message == "" {
+			return fmt.Errorf("VideoBase request failed (%d)", response.StatusCode)
+		}
+		return fmt.Errorf("VideoBase: %s", failure.Message)
+	}
+
+	return json.NewDecoder(response.Body).Decode(result)
+}
+```
+
+```ruby Ruby
+require "json"
+require "net/http"
+
+def videobase_request(method, path, body = nil)
+  uri = URI("https://api.videobase.com/v1#{path}")
+  request = Net::HTTP.const_get(method.capitalize).new(uri, {
+    "Accept" => "application/json",
+    "X-Api-Key" => ENV.fetch("VIDEOBASE_API_KEY")
+  })
+
+  if body
+    request["Content-Type"] = "application/json"
+    request.body = JSON.generate(body)
+  end
+
+  response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https") { |http| http.request(request) }
+  data = JSON.parse(response.body) rescue nil
+
+  unless response.is_a?(Net::HTTPSuccess) && data
+    raise data&.fetch("message", nil) || "VideoBase request failed (#{response.code})"
+  end
+
+  data
+end
+```
+
+</CodeGroup>

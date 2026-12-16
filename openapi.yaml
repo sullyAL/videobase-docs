@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
-  title: Videobase API
+  title: VideoBase API
   version: 1.0.0
   description: |
-    Manage Videobase accounts, uploads, folders, videos, thumbnails, and subtitles.
+    Manage VideoBase accounts, uploads, folders, videos, thumbnails, and subtitles.
 
-    All operations require a Videobase API key. Header authentication is recommended.
+    All operations require a VideoBase API key. Header authentication is recommended.
 servers:
   - url: https://api.videobase.com
     description: Production
@@ -43,9 +43,9 @@ paths:
                 premiumExpire: "2026-12-31 23:59:59"
                 isPremium: true
                 storage:
-                  total: Unlimited
+                  total: 1073741824
                   used: 1048576
-                  left: Unlimited
+                  left: 1072693248
         "500":
           $ref: "#/components/responses/Error"
   /v1/account/reports:
@@ -54,20 +54,20 @@ paths:
       operationId: listAccountReports
       summary: List account reports
       description: |
-        Returns daily view, download, and profit totals.
+        Returns daily view, download, and profit totals, oldest day first.
 
-        The current backend converts the computed start date to the first day of its month. The `from` parameter is accepted but currently fails backend validation and falls back to that computed start date.
+        Use `from` and `to` for exact dates. Without `from`, the report starts on the first day of the month that contains the date `last` days ago.
       parameters:
         - name: last
           in: query
-          description: Number of days used to choose the start month. The report starts on day one of that month. Defaults to 7.
+          description: Number of days used to choose the start month. Ignored when `from` is set.
           schema:
             type: integer
             minimum: 1
             default: 7
         - name: from
           in: query
-          description: Intended start date in `YYYY-MM-DD` format. Currently ignored because of backend validation behavior.
+          description: Inclusive start date in `YYYY-MM-DD` format.
           schema:
             type: string
             format: date
@@ -136,9 +136,9 @@ paths:
       operationId: getUploadTarget
       summary: Get an upload target
       description: |
-        Selects an available file server and returns its base URL with an opaque upload session.
+        Selects an available file server and returns its base URL with an upload session.
 
-        The response initializes a separate file-server transfer. It does not upload a file to this endpoint. Treat the session as a secret.
+        This operation does not receive the file. Send the file to the returned server with the TUS protocol, as described in [Upload a video](/api-reference/upload-video). The session contains your API key, so treat it as a secret.
       responses:
         "200":
           description: Available upload target.
@@ -148,15 +148,17 @@ paths:
                 $ref: "#/components/schemas/UploadTarget"
               example:
                 url: https://fs1.vbvd.net
-                session: MTIzOjoyOjo...redacted
+                session: MTIzOjoyOjowMTo6...
         "500":
           $ref: "#/components/responses/Error"
   /v1/upload/copy:
     post:
       tags: [Uploads]
       operationId: copyVideo
+      security:
+        - ApiKeyHeader: []
       summary: Copy a video
-      description: Creates another video record from an existing video owned by the authenticated account. A source video can have at most 50 active copies per account.
+      description: Creates another video record from an existing video owned by the authenticated account. A source video can have at most 50 active copies per account, and the copy counts toward your storage.
       requestBody:
         required: true
         content:
@@ -185,11 +187,13 @@ paths:
     post:
       tags: [Uploads]
       operationId: createRemoteUpload
+      security:
+        - ApiKeyHeader: []
       summary: Create a remote upload
       description: |
         Queues an HTTP or HTTPS URL for import.
 
-        URLs on a recognized Videobase or supported internal video domain are copied immediately instead of entering the queue. Queue capacity is 100 active items for regular accounts and 150 for premium accounts.
+        VideoBase video URLs are copied immediately instead of entering the queue, and the response contains `links` instead of `slots`. Queue capacity is 100 active items for regular accounts and 150 for premium accounts.
       requestBody:
         required: true
         content:
@@ -202,6 +206,7 @@ paths:
                   type: string
                   format: uri
                   description: Publicly reachable HTTP or HTTPS URL.
+                  example: https://example.com/videos/summer-trip.mp4
                 folder:
                   type: integer
                   minimum: 0
@@ -210,6 +215,7 @@ paths:
                 name:
                   type: string
                   description: Optional title for the imported video.
+                  example: Summer trip
       responses:
         "200":
           description: Queued remote upload or completed internal copy.
@@ -226,7 +232,7 @@ paths:
       tags: [Uploads]
       operationId: listRemoteUploads
       summary: List remote uploads
-      description: Returns remote-upload queue items in reverse creation order.
+      description: Returns remote uploads that have not finished, newest first. Finished imports leave this list and appear in `GET /v1/videos`.
       parameters:
         - name: page
           in: query
@@ -264,6 +270,10 @@ paths:
       tags: [Uploads]
       operationId: getRemoteUpload
       summary: Get remote upload status
+      description: |
+        Returns the state of a remote upload that has not finished.
+
+        A finished import leaves the queue, so this operation then returns `Upload not found`. Request `GET /v1/videos/info` with the same ID to get the video.
       parameters:
         - name: id
           in: query
@@ -303,6 +313,8 @@ paths:
     post:
       tags: [Uploads]
       operationId: updateRemoteUploads
+      security:
+        - ApiKeyHeader: []
       summary: Apply a remote upload action
       description: Retries failed items, deletes failed items, deletes inactive items, or deletes one queue item.
       requestBody:
@@ -373,6 +385,8 @@ paths:
     post:
       tags: [Folders]
       operationId: createFolder
+      security:
+        - ApiKeyHeader: []
       summary: Create a folder
       requestBody:
         required: true
@@ -385,18 +399,21 @@ paths:
                 name:
                   type: string
                   minLength: 1
-                  description: Folder name. The backend sanitizes HTML-sensitive input.
+                  description: Folder name.
+                  example: Holiday videos
                 parent:
                   type: integer
                   minimum: 0
                   default: 0
-                  description: Parent folder ID.
+                  description: Parent folder ID. Use `0` or omit it for the root.
                 isPublic:
                   type: boolean
                   default: false
+                  description: Whether people with the folder link can open it.
                 openEmbed:
                   type: boolean
                   default: false
+                  description: Whether a public folder opens its videos in the embed player instead of the download page.
       responses:
         "200":
           description: Created folder.
@@ -410,6 +427,8 @@ paths:
     post:
       tags: [Folders]
       operationId: renameFolder
+      security:
+        - ApiKeyHeader: []
       summary: Rename a folder
       requestBody:
         required: true
@@ -422,9 +441,13 @@ paths:
                 id:
                   type: integer
                   minimum: 1
+                  description: Folder ID.
+                  example: 42
                 name:
                   type: string
                   minLength: 1
+                  description: New folder name.
+                  example: Holiday videos
       responses:
         "200":
           description: Renamed folder.
@@ -438,6 +461,36 @@ paths:
                     type: integer
                   name:
                     type: string
+        "500":
+          $ref: "#/components/responses/Error"
+  /v1/folders/delete:
+    post:
+      tags: [Folders]
+      operationId: deleteFolder
+      security:
+        - ApiKeyHeader: []
+      summary: Delete a folder
+      description: Deletes a folder and all of its subfolders. The videos inside them move to trash.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: integer
+                  minimum: 1
+                  description: Folder ID.
+                  example: 42
+      responses:
+        "200":
+          description: Deleted folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletedFolder"
         "500":
           $ref: "#/components/responses/Error"
   /v1/videos:
@@ -470,7 +523,7 @@ paths:
             default: 20
         - name: search
           in: query
-          description: Case-insensitive substring matched against the video title. The response `pagination.total` currently ignores this filter.
+          description: Case-insensitive text to find in the video title. `pagination.total` still counts every video in the folder.
           schema:
             type: string
       responses:
@@ -513,10 +566,34 @@ paths:
                 $ref: "#/components/schemas/Video"
         "500":
           $ref: "#/components/responses/Error"
+  /v1/videos/encoding:
+    get:
+      tags: [Videos]
+      operationId: getVideoEncoding
+      summary: Get encoding status
+      description: Returns the encoding state and progress of a video. Poll it after an upload until `status` is `done` or `error`.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Video ID.
+          schema:
+            $ref: "#/components/schemas/VideoId"
+      responses:
+        "200":
+          description: Encoding state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EncodingStatus"
+        "500":
+          $ref: "#/components/responses/Error"
   /v1/videos/rename:
     post:
       tags: [Videos]
       operationId: renameVideo
+      security:
+        - ApiKeyHeader: []
       summary: Rename a video
       requestBody:
         required: true
@@ -530,20 +607,55 @@ paths:
                   $ref: "#/components/schemas/VideoId"
                 name:
                   type: string
-                  description: New title. The backend sanitizes HTML-sensitive input.
+                  description: New title.
+                  example: Summer trip
       responses:
         "200":
-          description: Update result. `updated` is false when no database row changed.
+          description: Update result. `updated` is `false` when your account has no video with this ID.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UpdateResult"
         "500":
           $ref: "#/components/responses/Error"
+  /v1/videos/move:
+    post:
+      tags: [Videos]
+      operationId: moveVideo
+      security:
+        - ApiKeyHeader: []
+      summary: Move a video
+      description: Moves a video to another folder in your account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, folder]
+              properties:
+                id:
+                  $ref: "#/components/schemas/VideoId"
+                folder:
+                  type: integer
+                  minimum: 0
+                  description: Destination folder ID. Use `0` for the root.
+                  example: 42
+      responses:
+        "200":
+          description: Moved video.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MovedVideo"
+        "500":
+          $ref: "#/components/responses/Error"
   /v1/videos/skip-intro:
     post:
       tags: [Videos]
       operationId: setVideoSkipIntro
+      security:
+        - ApiKeyHeader: []
       summary: Set intro skip time
       description: Sets the number of seconds the player should skip at the start of the video. Omit `seconds` or set it to `0` to disable intro skipping.
       requestBody:
@@ -560,9 +672,11 @@ paths:
                   type: integer
                   minimum: 0
                   default: 0
+                  description: Seconds to skip.
+                  example: 30
       responses:
         "200":
-          description: Update result.
+          description: Update result. `updated` is `false` when your account has no video with this ID.
           content:
             application/json:
               schema:
@@ -572,12 +686,14 @@ paths:
   /v1/videos/thumbnail:
     post:
       tags: [Videos]
-      operationId: updateVideoThumbnail
-      summary: Update a video thumbnail
+      operationId: uploadCustomVideoThumbnail
+      security:
+        - ApiKeyHeader: []
+      summary: Upload custom video thumbnail
       description: |
-        Uploads or deletes a custom thumbnail. Uploaded images must be JPEG or PNG and no larger than 1600 by 1200 pixels.
+        Uploads a custom thumbnail with `action` set to `update`, or removes it with `action` set to `delete`. Images must be JPEG or PNG and no larger than 1600 by 1200 pixels.
 
-        Thumbnail uploads are limited to three attempts per minute per account. The current backend source requires a deployment fix before the upload action can run.
+        Uploads are limited to three per minute per account.
       requestBody:
         required: true
         content:
@@ -591,13 +707,14 @@ paths:
                 action:
                   type: string
                   enum: [update, delete]
+                  description: Use `update` to upload an image or `delete` to remove the custom thumbnail.
                 file:
                   type: string
                   format: binary
-                  description: Required for `update`. JPEG or PNG image.
+                  description: Required for `update`. The file name must end in `.jpg`, `.jpeg`, or `.png`.
       responses:
         "200":
-          description: Thumbnail update or deletion result.
+          description: Upload or deletion result. `url` is returned only for uploads.
           content:
             application/json:
               schema:
@@ -617,15 +734,37 @@ paths:
                         type: string
         "500":
           $ref: "#/components/responses/Error"
+  /v1/subtitles:
+    get:
+      tags: [Subtitles]
+      operationId: listSubtitles
+      summary: Get subtitles on a video
+      description: Returns the subtitle tracks of a video.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Video ID.
+          schema:
+            $ref: "#/components/schemas/VideoId"
+      responses:
+        "200":
+          description: Subtitle tracks. `list` is empty when the video has none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubtitleList"
+        "500":
+          $ref: "#/components/responses/Error"
   /v1/subtitles/upload:
     post:
       tags: [Subtitles]
       operationId: uploadSubtitle
+      security:
+        - ApiKeyHeader: []
       summary: Upload a subtitle file
       description: |
-        Uploads an SRT or WebVTT subtitle. SRT input is converted to WebVTT. The maximum configured file size is 500 KB.
-
-        The current backend source requires a deployment fix before this operation can run.
+        Uploads an SRT or WebVTT subtitle of up to 500 KB. SRT files are converted to WebVTT.
       requestBody:
         required: true
         content:
@@ -638,8 +777,9 @@ paths:
                   $ref: "#/components/schemas/VideoId"
                 language:
                   type: string
-                  pattern: "^\\w+$"
-                  description: Subtitle language identifier containing letters, numbers, or underscores.
+                  pattern: "^[A-Za-z]{2}$"
+                  description: Two-letter ISO 639-1 language code.
+                  example: en
                 file:
                   type: string
                   format: binary
@@ -657,6 +797,8 @@ paths:
     post:
       tags: [Subtitles]
       operationId: addSubtitleFromUrl
+      security:
+        - ApiKeyHeader: []
       summary: Add a subtitle from URL
       description: Downloads an SRT or WebVTT subtitle from an HTTP or HTTPS URL with a 30-second upstream timeout. SRT input is converted to WebVTT.
       requestBody:
@@ -671,11 +813,15 @@ paths:
                   $ref: "#/components/schemas/VideoId"
                 language:
                   type: string
-                  pattern: "^\\w+$"
+                  pattern: "^[A-Za-z]{2}$"
+                  description: Two-letter ISO 639-1 language code.
+                  example: en
                 url:
                   type: string
                   format: uri
                   pattern: "^https?://"
+                  description: Publicly reachable URL of an SRT or WebVTT file, up to 500 KB.
+                  example: https://example.com/subtitles/summer-trip.srt
       responses:
         "200":
           description: Queued subtitle.
@@ -685,12 +831,44 @@ paths:
                 $ref: "#/components/schemas/SubtitleResponse"
         "500":
           $ref: "#/components/responses/Error"
+  /v1/subtitles/delete:
+    post:
+      tags: [Subtitles]
+      operationId: deleteSubtitle
+      security:
+        - ApiKeyHeader: []
+      summary: Delete a subtitle
+      description: Deletes one subtitle track from a video. Limited to 12 requests per minute per account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, language]
+              properties:
+                id:
+                  $ref: "#/components/schemas/VideoId"
+                language:
+                  type: string
+                  pattern: "^[A-Za-z]{2}$"
+                  description: Two-letter ISO 639-1 code of the track to delete.
+                  example: en
+      responses:
+        "200":
+          description: Deleted subtitle.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletedSubtitle"
+        "500":
+          $ref: "#/components/responses/Error"
   /v1/videos/status:
     get:
       tags: [Videos]
       operationId: getVideoStatusDeprecated
       summary: Get video status
-      description: Deprecated. This operation always returns an error directing you to `GET /v1/videos/info`.
+      description: Deprecated. This operation always returns an error. Use `GET /v1/videos/encoding` for encoding progress or `GET /v1/videos/info` for video details.
       deprecated: true
       responses:
         "500":
@@ -700,7 +878,7 @@ paths:
       tags: [Videos]
       operationId: searchVideosDeprecated
       summary: Search videos
-      description: Deprecated. Use the `search` query parameter on `GET /v1/videos`.
+      description: Deprecated. This operation always returns an error. Use the `search` query parameter on `GET /v1/videos`.
       deprecated: true
       responses:
         "500":
@@ -711,15 +889,15 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
-      description: Recommended. Your 16-character Videobase API key.
+      description: Recommended. Your 16-character VideoBase API key.
     ApiKeyQuery:
       type: apiKey
       in: query
       name: key
-      description: Legacy alternative. Prefer `X-Api-Key` because query strings are commonly logged.
+      description: Works on GET operations only. Prefer `X-Api-Key` because query strings are commonly logged.
   responses:
     Error:
-      description: Application error. The current API uses HTTP 500 for authentication, validation, missing-resource, rate-limit, and server failures.
+      description: Application error. The API uses HTTP 500 for authentication, validation, missing-resource, rate-limit, and server failures.
       content:
         application/json:
           schema:
@@ -733,7 +911,7 @@ components:
       pattern: "^\\w{12}$"
       minLength: 12
       maxLength: 12
-      description: Twelve-character Videobase video or remote-upload identifier.
+      description: Twelve-character VideoBase video or remote-upload identifier.
       example: a1b2c3d4e5f6
     Error:
       type: object
@@ -767,20 +945,14 @@ components:
           required: [total, used, left]
           properties:
             total:
-              oneOf:
-                - type: number
-                  description: Total regular-account storage in KB.
-                - type: string
-                  const: Unlimited
+              type: integer
+              description: Storage included in the account's tier, in KB.
             used:
-              type: number
+              type: integer
               description: Used storage in KB.
             left:
-              oneOf:
-                - type: number
-                  description: Remaining regular-account storage in KB.
-                - type: string
-                  const: Unlimited
+              type: integer
+              description: Remaining storage in KB. Negative when usage is over the tier's limit.
     AccountReport:
       type: object
       required: [day, views, downloads, profitViews, profitTotal]
@@ -853,7 +1025,7 @@ components:
           description: Base URL of the selected file server.
         session:
           type: string
-          description: Opaque upload authorization. Treat it as a secret.
+          description: Upload authorization for the selected file server. It contains your API key, so treat it as a secret.
     Links:
       type: object
       required: [download, embed]
@@ -880,6 +1052,8 @@ components:
           $ref: "#/components/schemas/VideoId"
         name:
           type: string
+          description: Title from the request, or an empty string.
+          example: Summer trip
         slots:
           type: object
           required: [used, total]
@@ -887,9 +1061,11 @@ components:
             used:
               type: integer
               minimum: 0
+              example: 1
             total:
-              type: integer
-              minimum: 0
+              type: string
+              description: Queue capacity, returned as a numeric string in this response.
+              example: "100"
     Bytes:
       type: object
       required: [downloaded, total]
@@ -911,7 +1087,8 @@ components:
           format: uri
         status:
           type: string
-          description: Lowercase queue status returned by the worker.
+          enum: [pending, working, error, broken, stuck]
+          description: Queue state. `retryFailed` applies only to items in `error`.
           example: pending
         created:
           type: string
@@ -975,6 +1152,57 @@ components:
           type: boolean
         openEmbed:
           type: boolean
+    DeletedFolder:
+      type: object
+      required: [deleted, folders, videos]
+      properties:
+        deleted:
+          type: integer
+          description: ID of the deleted folder.
+          example: 42
+        folders:
+          type: integer
+          minimum: 1
+          description: Number of folders deleted, including this one.
+          example: 3
+        videos:
+          type: integer
+          minimum: 0
+          description: Number of videos moved to trash.
+          example: 18
+    EncodingStatus:
+      type: object
+      required: [id, status, progress]
+      properties:
+        id:
+          $ref: "#/components/schemas/VideoId"
+        status:
+          type: string
+          enum: [none, pending, encoding, done, error]
+          description: |
+            - `none`: the video has no encoding job and no encoded file.
+            - `pending`: the video is waiting to be encoded or retried.
+            - `encoding`: the video is being encoded or the result is being stored.
+            - `done`: the encoded file is ready.
+            - `error`: encoding failed.
+          example: encoding
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Encoding progress in percent.
+          example: 42
+    MovedVideo:
+      type: object
+      required: [id, folder]
+      properties:
+        id:
+          $ref: "#/components/schemas/VideoId"
+        folder:
+          type: integer
+          minimum: 0
+          description: ID of the folder that now holds the video.
+          example: 42
     Images:
       type: object
       required: [single, thumbnail, splash]
@@ -990,15 +1218,13 @@ components:
           format: uri
     Video:
       type: object
-      required: [id, createdAt, isPublic, views, name, size, skipIntro, links, images]
+      required: [id, createdAt, views, name, size, skipIntro, links, images]
       properties:
         id:
           $ref: "#/components/schemas/VideoId"
         createdAt:
           type: string
           description: Creation timestamp in `YYYY-MM-DD HH:mm:ss` server time.
-        isPublic:
-          type: boolean
         views:
           type: integer
           minimum: 0
@@ -1007,7 +1233,7 @@ components:
         size:
           type: integer
           minimum: 0
-          description: Combined source and encoded file size in bytes.
+          description: Size in bytes of the encoded file, or of the original file when no encoded file exists.
         skipIntro:
           type: integer
           minimum: 0
@@ -1024,6 +1250,40 @@ components:
           $ref: "#/components/schemas/VideoId"
         updated:
           type: boolean
+    SubtitleList:
+      type: object
+      required: [id, list]
+      properties:
+        id:
+          $ref: "#/components/schemas/VideoId"
+        list:
+          type: array
+          items:
+            type: object
+            required: [language, name, url]
+            properties:
+              language:
+                type: string
+                description: Two-letter ISO 639-1 language code.
+                example: en
+              name:
+                type: string
+                description: Language name in English.
+                example: English
+              url:
+                type: string
+                format: uri
+                description: URL of the WebVTT file.
+    DeletedSubtitle:
+      type: object
+      required: [id, deleted]
+      properties:
+        id:
+          $ref: "#/components/schemas/VideoId"
+        deleted:
+          type: string
+          description: Language code of the deleted track.
+          example: en
     SubtitleResponse:
       type: object
       required: [subtitle]
@@ -1034,6 +1294,9 @@ components:
           properties:
             language:
               type: string
+              description: Two-letter language code in lowercase.
+              example: en
             url:
               type: string
               format: uri
+              description: URL of the WebVTT file. It becomes available after the subtitle is processed.

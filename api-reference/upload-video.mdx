@@ -1,0 +1,371 @@
+---
+title: "Upload a video"
+description: "Send a video file from your server to VideoBase with the TUS protocol."
+---
+
+An upload takes two steps. You ask the API for a file server, then send the file to that server with [TUS](https://tus.io), an open protocol for resumable uploads. Any TUS 1.0.0 client works.
+
+<Info>
+  To import a video that is already online, use [Create a remote upload](/api-reference/uploads/create-a-remote-upload) instead.
+</Info>
+
+## Upload steps
+
+<Steps>
+  <Step title="Get an upload target">
+    Send `GET /v1/upload` with your API key. The response contains the file server `url` and an upload `session`. Request a new target for each file.
+  </Step>
+  <Step title="Create the upload">
+    Send `POST {url}/files/` with the file size in `Upload-Length` and these values in `Upload-Metadata`:
+
+    | Key | Value |
+    | --- | --- |
+    | `session` | The `session` from the upload target |
+    | `filename` | File name with its extension. It becomes the video title. |
+    | `folder` | Destination folder ID, or `0` for the root |
+
+    TUS requires each metadata value to be Base64 encoded, including `session`. TUS clients do this for you.
+  </Step>
+  <Step title="Send the file">
+    Send the file in `PATCH` requests to the URL from the `Location` header. Keep each chunk at 50 MB or less.
+  </Step>
+  <Step title="Check the result">
+    Read the `X-File-Status` header of the last `PATCH` response. A rejected file still returns a successful HTTP status, so always check this header.
+  </Step>
+</Steps>
+
+## Examples
+
+Each example uploads `summer-trip.mp4` to the root folder and prints the video ID. The JavaScript example uses [tus-js-client](https://github.com/tus/tus-js-client), which also retries failed chunks. The cURL example needs `jq`.
+
+<CodeGroup>
+
+```bash cURL
+FILE="summer-trip.mp4"
+FOLDER=0
+CHUNK=$((50 * 1024 * 1024))
+
+TARGET=$(curl --silent --show-error --fail-with-body https://api.videobase.com/v1/upload \
+  --header "X-Api-Key: $VIDEOBASE_API_KEY")
+SERVER=$(echo "$TARGET" | jq -r .url)
+SESSION=$(echo "$TARGET" | jq -r .session)
+
+SIZE=$(wc -c < "$FILE" | tr -d ' ')
+encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
+
+# Create the upload and read its URL from the Location header
+UPLOAD_URL=$(curl --silent --show-error --request POST "$SERVER/files/" \
+  --header "Tus-Resumable: 1.0.0" \
+  --header "Upload-Length: $SIZE" \
+  --header "Upload-Metadata: session $(encode "$SESSION"),filename $(encode "$FILE"),folder $(encode "$FOLDER")" \
+  --dump-header - --output /dev/null | tr -d '\r' | awk 'tolower($1) == "location:" { print $2 }')
+
+# Send the file in 50 MB chunks; the last response holds the X-File headers
+OFFSET=0
+while [ "$OFFSET" -lt "$SIZE" ]; do
+  HEADERS=$(tail -c +$((OFFSET + 1)) "$FILE" | head -c "$CHUNK" | curl --silent --show-error --fail \
+    --request PATCH "$UPLOAD_URL" \
+    --header "Tus-Resumable: 1.0.0" \
+    --header "Content-Type: application/offset+octet-stream" \
+    --header "Upload-Offset: $OFFSET" \
+    --data-binary @- --dump-header -) || exit 1
+  OFFSET=$((OFFSET + CHUNK))
+done
+
+echo "$HEADERS" | grep -i "^x-file-\|^x-error"
+```
+
+```javascript JavaScript
+// npm install tus-js-client
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { basename } from "node:path";
+import * as tus from "tus-js-client";
+
+const path = "summer-trip.mp4";
+const { size } = await stat(path);
+
+const target = await fetch("https://api.videobase.com/v1/upload", {
+  headers: { "X-Api-Key": process.env.VIDEOBASE_API_KEY },
+});
+const { url, session, message } = await target.json();
+if (!target.ok) throw new Error(message);
+
+const videoId = await new Promise((resolve, reject) => {
+  const upload = new tus.Upload(createReadStream(path), {
+    endpoint: `${url}/files/`,
+    uploadSize: size,
+    chunkSize: 50 * 1024 * 1024,
+    retryDelays: [0, 1000, 3000, 5000],
+    metadata: { session, filename: basename(path), folder: "0" },
+    onError: reject,
+    onSuccess: ({ lastResponse }) => {
+      if (lastResponse.getHeader("X-File-Status") === "success") {
+        resolve(lastResponse.getHeader("X-File-Id"));
+      } else {
+        reject(new Error(lastResponse.getHeader("X-Error-Message")));
+      }
+    },
+  });
+
+  upload.start();
+});
+
+console.log(videoId);
+```
+
+```python Python
+import base64
+import os
+import requests
+
+PATH = "summer-trip.mp4"
+CHUNK = 50 * 1024 * 1024
+TUS = {"Tus-Resumable": "1.0.0"}
+
+target = requests.get(
+    "https://api.videobase.com/v1/upload",
+    headers={"X-Api-Key": os.environ["VIDEOBASE_API_KEY"]},
+    timeout=30,
+)
+data = target.json()
+if not target.ok:
+    raise RuntimeError(data["message"])
+
+metadata = {"session": data["session"], "filename": os.path.basename(PATH), "folder": "0"}
+created = requests.post(
+    f"{data['url']}/files/",
+    headers={
+        **TUS,
+        "Upload-Length": str(os.path.getsize(PATH)),
+        "Upload-Metadata": ",".join(
+            f"{key} {base64.b64encode(value.encode()).decode()}" for key, value in metadata.items()
+        ),
+    },
+    timeout=30,
+)
+created.raise_for_status()
+
+with open(PATH, "rb") as video:
+    offset = 0
+    while chunk := video.read(CHUNK):
+        sent = requests.patch(
+            created.headers["Location"],
+            data=chunk,
+            headers={
+                **TUS,
+                "Content-Type": "application/offset+octet-stream",
+                "Upload-Offset": str(offset),
+            },
+            timeout=600,
+        )
+        sent.raise_for_status()
+        offset += len(chunk)
+
+if sent.headers["X-File-Status"] != "success":
+    raise RuntimeError(sent.headers["X-Error-Message"])
+
+print(sent.headers["X-File-Id"])
+```
+
+```php PHP
+<?php
+
+const PATH = 'summer-trip.mp4';
+const CHUNK = 50 * 1024 * 1024;
+
+function send(string $method, string $url, array $headers, ?string $body = null): array
+{
+    $responseHeaders = [];
+    $request = curl_init($url);
+    curl_setopt_array($request, [
+        CURLOPT_CUSTOMREQUEST => $method,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_HEADERFUNCTION => function ($request, string $line) use (&$responseHeaders): int {
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) {
+                $responseHeaders[strtolower($parts[0])] = trim($parts[1]);
+            }
+            return strlen($line);
+        },
+    ]);
+    if ($body !== null) {
+        curl_setopt($request, CURLOPT_POSTFIELDS, $body);
+    }
+
+    $content = curl_exec($request);
+    $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+    if ($content === false || $status >= 400 || $status === 0) {
+        throw new RuntimeException(curl_error($request) ?: "HTTP $status: $content");
+    }
+
+    return [$content, $responseHeaders];
+}
+
+[$content] = send('GET', 'https://api.videobase.com/v1/upload', ['X-Api-Key: ' . getenv('VIDEOBASE_API_KEY')]);
+$target = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
+
+$metadata = ['session' => $target['session'], 'filename' => basename(PATH), 'folder' => '0'];
+$pairs = array_map(fn ($key, $value) => $key . ' ' . base64_encode($value), array_keys($metadata), $metadata);
+
+[, $created] = send('POST', $target['url'] . '/files/', [
+    'Tus-Resumable: 1.0.0',
+    'Upload-Length: ' . filesize(PATH),
+    'Upload-Metadata: ' . implode(',', $pairs),
+], '');
+
+$video = fopen(PATH, 'rb');
+$offset = 0;
+while (($chunk = stream_get_contents($video, CHUNK)) !== '' && $chunk !== false) {
+    [, $result] = send('PATCH', $created['location'], [
+        'Tus-Resumable: 1.0.0',
+        'Content-Type: application/offset+octet-stream',
+        'Upload-Offset: ' . $offset,
+    ], $chunk);
+    $offset += strlen($chunk);
+}
+
+if ($result['x-file-status'] !== 'success') {
+    throw new RuntimeException($result['x-error-message']);
+}
+
+echo $result['x-file-id'], PHP_EOL;
+```
+
+```go Go
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+const (
+	path      = "summer-trip.mp4"
+	chunkSize = 50 * 1024 * 1024
+)
+
+func send(method, url string, headers map[string]string, body []byte) (http.Header, []byte, error) {
+	request, err := http.NewRequest(method, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+
+	content, err := io.ReadAll(response.Body)
+	if err == nil && response.StatusCode >= 400 {
+		err = fmt.Errorf("%s: %s", response.Status, content)
+	}
+	return response.Header, content, err
+}
+
+func upload() (string, error) {
+	_, content, err := send(http.MethodGet, "https://api.videobase.com/v1/upload", map[string]string{
+		"X-Api-Key": os.Getenv("VIDEOBASE_API_KEY"),
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+
+	var target struct{ URL, Session string }
+	if err := json.Unmarshal(content, &target); err != nil {
+		return "", err
+	}
+
+	video, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer video.Close()
+
+	info, err := video.Stat()
+	if err != nil {
+		return "", err
+	}
+
+	encode := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	created, _, err := send(http.MethodPost, target.URL+"/files/", map[string]string{
+		"Tus-Resumable": "1.0.0",
+		"Upload-Length": strconv.FormatInt(info.Size(), 10),
+		"Upload-Metadata": fmt.Sprintf("session %s,filename %s,folder %s",
+			encode(target.Session), encode(filepath.Base(path)), encode("0")),
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+
+	var result http.Header
+	chunk := make([]byte, chunkSize)
+	for offset := int64(0); offset < info.Size(); {
+		read, err := io.ReadFull(video, chunk)
+		if err != nil && err != io.ErrUnexpectedEOF {
+			return "", err
+		}
+
+		result, _, err = send(http.MethodPatch, created.Get("Location"), map[string]string{
+			"Tus-Resumable": "1.0.0",
+			"Content-Type":  "application/offset+octet-stream",
+			"Upload-Offset": strconv.FormatInt(offset, 10),
+		}, chunk[:read])
+		if err != nil {
+			return "", err
+		}
+		offset += int64(read)
+	}
+
+	if result.Get("X-File-Status") != "success" {
+		return "", fmt.Errorf("upload rejected: %s", result.Get("X-Error-Message"))
+	}
+	return result.Get("X-File-Id"), nil
+}
+
+func main() {
+	videoID, err := upload()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(videoID)
+}
+```
+
+</CodeGroup>
+
+<Warning>
+  Upload from your server. The session contains your API key, so do not send it to a browser or write it to logs.
+</Warning>
+
+## Result headers
+
+| Header | Value |
+| --- | --- |
+| `X-File-Status` | `success` or `error` |
+| `X-File-Id` | Video ID, when the upload succeeded |
+| `X-File-Name` | Stored file name |
+| `X-File-Size` | File size in bytes |
+| `X-Error-Message` | Reason, when the upload failed |
+
+After a successful upload, poll [Get encoding status](/api-reference/videos/get-encoding-status) to follow the encoding.
+
+## Limits
+
+- Files can be up to 5,000 MB on regular accounts and 20,000 MB on premium accounts.
+- Videos must be between 5 seconds and 5 hours long.
+- An account can upload up to 999 videos in 24 hours.
+- The upload fails when the file does not fit in the storage included in your tier.

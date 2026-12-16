@@ -1,13 +1,17 @@
 ---
 title: "Authentication"
-description: "Authenticate Videobase API requests with an API key."
+description: "Authenticate VideoBase API requests with an API key."
 ---
 
-Every v1 operation requires the 16-character API key associated with an active Videobase account.
+Every v1 operation requires the 16-character API key of an active VideoBase account. Copy or regenerate your key in [**Settings > Account**](https://dash.videobase.com/settings).
+
+<Note>
+  Regenerating the key stops the old one from working immediately.
+</Note>
 
 ## Header authentication
 
-Send the key in the `X-Api-Key` header. This is the recommended method.
+Send the key in the `X-Api-Key` header. This is the recommended method. The [quickstart](/quickstart) shows the same request in more languages.
 
 ```bash
 curl --request GET \
@@ -17,7 +21,7 @@ curl --request GET \
 
 ## Query authentication
 
-The backend also accepts the key in a `key` query parameter:
+`GET` operations also accept the key in a `key` query parameter. `POST` operations do not.
 
 ```bash
 curl --request GET \
