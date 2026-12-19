@@ -1,0 +1,43 @@
+---
+title: "Client SDKs"
+description: "Use the official VideoBase SDKs for JavaScript, TypeScript, and PHP."
+---
+
+The official SDKs wrap every operation of the VideoBase API. They also handle the parts that take the most code to write yourself: sending a video file in chunks, walking paginated lists, and waiting for an encoding or a remote upload to finish.
+
+<Warning>
+  Your API key gives full access to your account. Use the SDKs on your server, never in browser code, mobile apps, or a public repository.
+</Warning>
+
+## Install
+
+| Language | Registry | Package | Command |
+| --- | --- | --- | --- |
+| JavaScript / TypeScript | npm | `@videobase/sdk` | `npm install @videobase/sdk` |
+| PHP | Packagist | `videobase/videobase-php` | `composer require videobase/videobase-php` |
+
+<CardGroup cols={2}>
+  <Card title="JavaScript / TypeScript" icon="js" href="/sdks/javascript-typescript">
+    Typed client for Node.js 20+, Bun, Deno, and edge runtimes. No dependencies.
+  </Card>
+  <Card title="PHP" icon="php" href="/sdks/php">
+    Client for PHP 8.1+ with an included cURL transport. No dependencies.
+  </Card>
+</CardGroup>
+
+## What the SDKs cover
+
+| Resource | Operations |
+| --- | --- |
+| Account | Account details, daily reports, DMCA reports |
+| Uploads | Upload a file, copy a video |
+| Remote uploads | Queue a URL, list, check, wait, retry, delete |
+| Folders | List, create, rename, delete |
+| Videos | List, read, rename, move, encoding status, intro skipping, thumbnails |
+| Subtitles | List, upload, add from a URL, delete |
+
+Each method returns the response body of its API operation, so the fields match the [API reference](/api-reference/overview).
+
+## Base URL
+
+Both SDKs send requests to `https://api.videobase.com`. You only need to change the base URL to point the client at a test server.

@@ -1,0 +1,164 @@
+---
+title: "JavaScript / TypeScript"
+description: "Use the official VideoBase SDK from npm."
+---
+
+`@videobase/sdk` is the official SDK for JavaScript and TypeScript. It ships with types, has no dependencies, and uses the runtime's own `fetch`. It runs on Node.js 20 or newer, Bun, Deno, and edge runtimes.
+
+## Install
+
+```bash
+npm install @videobase/sdk
+```
+
+## Configure the client
+
+```ts
+import { VideoBase } from "@videobase/sdk";
+
+const videobase = new VideoBase({
+  apiKey: process.env.VIDEOBASE_API_KEY!,
+});
+
+const account = await videobase.account.get();
+console.log(account.email);
+```
+
+Create one client and reuse it. The optional `timeoutMs` setting limits each API request and defaults to 30 seconds.
+
+## Upload a video
+
+`uploads.upload` requests a file server, sends the file in chunks of at most 50 MB, and resolves with the ID of the new video. If a chunk fails, the SDK sends it again from the point the file server confirms.
+
+```ts
+import { openAsBlob } from "node:fs";
+
+const file = await openAsBlob("summer-trip.mp4");
+
+const video = await videobase.uploads.upload(file, {
+  filename: "summer-trip.mp4",
+  folder: 42,
+  onProgress: ({ sent, total }) => {
+    console.log(`${Math.round((sent / total) * 100)}%`);
+  },
+});
+
+console.log(video.id);
+```
+
+`openAsBlob` reads the file from disk while it is sent, so a large video never sits in memory. On Bun, pass `Bun.file("summer-trip.mp4")`. You can also pass a `File`, `Blob`, `ArrayBuffer`, or `Uint8Array`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `filename` | Name of the `File` | File name with its extension. It becomes the video title. |
+| `folder` | `0` | Destination folder ID. `0` is the root folder. |
+| `chunkSize` | 50 MB | Bytes per request. 50 MB is the maximum. |
+| `retries` | `3` | How often one failed chunk is sent again. |
+| `onProgress` | None | Called after each confirmed chunk. |
+| `signal` | None | An `AbortSignal` that cancels the upload. |
+
+## Wait for the encoding
+
+```ts
+const encoding = await videobase.videos.waitForEncoding(video.id, {
+  intervalMs: 5000,
+  timeoutMs: 60 * 60 * 1000,
+  onProgress: ({ progress }) => console.log(`${progress}%`),
+});
+
+if (encoding.status === "error") {
+  throw new Error("The encoding failed");
+}
+```
+
+`waitForEncoding` resolves when the status is `done` or `error`. Without `timeoutMs` it waits until the encoding ends.
+
+## Import a video from a URL
+
+```ts
+const queued = await videobase.remoteUploads.create({
+  url: "https://example.com/videos/summer-trip.mp4",
+  name: "Summer trip",
+});
+
+const imported = await videobase.remoteUploads.wait(queued.id, {
+  timeoutMs: 30 * 60 * 1000,
+});
+
+console.log(imported.links.embed);
+```
+
+`wait` resolves with the video when the import has finished. It throws `VideoBaseApiError` when the import ends in `error` or `broken`.
+
+## List videos
+
+`list` returns one page. `iterate` requests every page for you.
+
+```ts
+const page = await videobase.videos.list({ folder: 42, perPage: 50 });
+console.log(page.pagination.total);
+
+for await (const video of videobase.videos.iterate({ folder: 42 })) {
+  console.log(video.id, video.name);
+}
+```
+
+VideoBase stores `<`, `>`, `"`, `(`, and `)` in names as HTML entities. Use `decodeName` before you display or compare a name.
+
+```ts
+import { decodeName } from "@videobase/sdk";
+
+decodeName("Trip &#40;2026&#41;"); // "Trip (2026)"
+```
+
+## Folders, thumbnails, and subtitles
+
+```ts
+const folder = await videobase.folders.create({ name: "Holiday videos", isPublic: true });
+await videobase.videos.move(video.id, folder.id);
+await videobase.videos.rename(video.id, "Summer trip");
+await videobase.videos.setSkipIntro(video.id, 30);
+
+const cover = await openAsBlob("cover.jpg");
+await videobase.videos.setThumbnail(video.id, cover, { filename: "cover.jpg" });
+
+await videobase.subtitles.addFromUrl(video.id, "en", "https://example.com/summer-trip.srt");
+const { list } = await videobase.subtitles.list(video.id);
+```
+
+## Handle errors
+
+```ts
+import { VideoBaseApiError, VideoBaseNetworkError } from "@videobase/sdk";
+
+try {
+  await videobase.videos.get("a1b2c3d4e5f6");
+} catch (error) {
+  if (error instanceof VideoBaseApiError) {
+    console.error(error.message); // for example "File not found"
+  } else if (error instanceof VideoBaseNetworkError) {
+    console.error("No answer from VideoBase", error.cause);
+  } else {
+    throw error;
+  }
+}
+```
+
+| Error | When | Retry |
+| --- | --- | --- |
+| `VideoBaseApiError` | VideoBase refused the request. `message` holds the reason. | Only after you read the message. See [Error handling](/api-reference/errors). |
+| `VideoBaseNetworkError` | The connection failed, the request timed out, or the answer was not JSON. | Yes, with a delay. |
+| `VideoBaseTimeoutError` | A `wait` helper reached its `timeoutMs`. | The work keeps running. Call the helper again. |
+
+## All methods
+
+| Resource | Methods |
+| --- | --- |
+| `videobase.account` | `get`, `reports`, `dmca` |
+| `videobase.uploads` | `upload`, `target`, `copy` |
+| `videobase.remoteUploads` | `create`, `list`, `iterate`, `get`, `wait`, `slots`, `retryFailed`, `deleteFailed`, `deleteAll`, `delete` |
+| `videobase.folders` | `list`, `create`, `rename`, `delete` |
+| `videobase.videos` | `list`, `iterate`, `get`, `encoding`, `waitForEncoding`, `rename`, `move`, `setSkipIntro`, `setThumbnail`, `deleteThumbnail` |
+| `videobase.subtitles` | `list`, `upload`, `addFromUrl`, `delete` |
+
+Every method accepts an optional `signal` to cancel the request.

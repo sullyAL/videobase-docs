@@ -33,6 +33,20 @@
         ]
       },
       {
+        "tab": "SDKs",
+        "icon": "cube",
+        "groups": [
+          {
+            "group": "Client SDKs",
+            "pages": [
+              "sdks/overview",
+              "sdks/javascript-typescript",
+              "sdks/php"
+            ]
+          }
+        ]
+      },
+      {
         "tab": "API Reference",
         "icon": "square-terminal",
         "openapi": "openapi.yaml"

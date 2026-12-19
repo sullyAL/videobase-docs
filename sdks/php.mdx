@@ -1,0 +1,156 @@
+---
+title: "PHP"
+description: "Use the official VideoBase SDK from Packagist."
+---
+
+`videobase/videobase-php` is the official SDK for PHP 8.1 or newer. It needs the cURL and JSON extensions and has no other dependencies.
+
+## Install
+
+```bash
+composer require videobase/videobase-php
+```
+
+## Configure the client
+
+```php
+use VideoBase\Client;
+
+$videobase = new Client(
+    apiKey: $_ENV['VIDEOBASE_API_KEY'],
+);
+
+$account = $videobase->account()->get();
+echo $account['email'];
+```
+
+Create one client and reuse it. The optional `timeoutSeconds` argument limits each API request and defaults to 30 seconds.
+
+## Upload a video
+
+`uploads()->upload()` requests a file server, sends the file in chunks of at most 50 MB, and returns the ID of the new video. If a chunk fails, the SDK sends it again from the point the file server confirms.
+
+```php
+$video = $videobase->uploads()->upload(
+    path: 'summer-trip.mp4',
+    folder: 42,
+    onProgress: static function (int $sent, int $total): void {
+        echo round($sent / $total * 100), "%\n";
+    },
+);
+
+echo $video['id'];
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `path` | Required | Path of the video file. |
+| `filename` | Name of the file | File name with its extension. It becomes the video title. |
+| `folder` | `0` | Destination folder ID. `0` is the root folder. |
+| `chunkSize` | 50 MB | Bytes per request. 50 MB is the maximum. |
+| `retries` | `3` | How often one failed chunk is sent again. |
+| `onProgress` | None | Called with the confirmed bytes and the file size after each chunk. |
+
+<Note>
+  The SDK holds one chunk in memory at a time. With the default chunk size, an upload needs about 70 MB of memory. Pass a smaller `chunkSize` if your `memory_limit` is lower.
+</Note>
+
+## Wait for the encoding
+
+```php
+$encoding = $videobase->videos()->waitForEncoding(
+    $video['id'],
+    intervalSeconds: 5,
+    timeoutSeconds: 3600,
+);
+
+if ($encoding['status'] === 'error') {
+    throw new RuntimeException('The encoding failed');
+}
+```
+
+`waitForEncoding()` returns when the status is `done` or `error`. Without `timeoutSeconds` it waits until the encoding ends, so set `max_execution_time` to match when you call it from a web request.
+
+## Import a video from a URL
+
+```php
+$queued = $videobase->remoteUploads()->create(
+    'https://example.com/videos/summer-trip.mp4',
+    name: 'Summer trip',
+);
+
+$imported = $videobase->remoteUploads()->wait($queued['id'], timeoutSeconds: 1800);
+
+echo $imported['links']['embed'];
+```
+
+`wait()` returns the video when the import has finished. It throws `ApiException` when the import ends in `error` or `broken`.
+
+## List videos
+
+`list()` returns one page. `iterate()` requests every page for you.
+
+```php
+$page = $videobase->videos()->list(folder: 42, perPage: 50);
+echo $page['pagination']['total'];
+
+foreach ($videobase->videos()->iterate(folder: 42) as $video) {
+    echo $video['id'], ' ', $video['name'], PHP_EOL;
+}
+```
+
+VideoBase stores `<`, `>`, `"`, `(`, and `)` in names as HTML entities. Use `Names::decode()` before you display or compare a name.
+
+```php
+use VideoBase\Names;
+
+Names::decode('Trip &#40;2026&#41;'); // "Trip (2026)"
+```
+
+## Folders, thumbnails, and subtitles
+
+```php
+$folder = $videobase->folders()->create('Holiday videos', isPublic: true);
+$videobase->videos()->move($video['id'], $folder['id']);
+$videobase->videos()->rename($video['id'], 'Summer trip');
+$videobase->videos()->setSkipIntro($video['id'], 30);
+
+$videobase->videos()->setThumbnail($video['id'], 'cover.jpg');
+
+$videobase->subtitles()->addFromUrl($video['id'], 'en', 'https://example.com/summer-trip.srt');
+$subtitles = $videobase->subtitles()->list($video['id']);
+```
+
+## Handle errors
+
+```php
+use VideoBase\Exception\ApiException;
+use VideoBase\Exception\TransportException;
+
+try {
+    $videobase->videos()->get('a1b2c3d4e5f6');
+} catch (ApiException $error) {
+    error_log($error->getMessage()); // for example "File not found"
+} catch (TransportException $error) {
+    error_log('No answer from VideoBase: ' . $error->getMessage());
+}
+```
+
+| Exception | When | Retry |
+| --- | --- | --- |
+| `ApiException` | VideoBase refused the request. The message holds the reason. | Only after you read the message. See [Error handling](/api-reference/errors). |
+| `TransportException` | The connection failed, the request timed out, or the answer was not JSON. | Yes, with a delay. |
+| `TimeoutException` | A wait helper reached its `timeoutSeconds`. | The work keeps running. Call the helper again. |
+
+## All methods
+
+| Resource | Methods |
+| --- | --- |
+| `$videobase->account()` | `get`, `reports`, `dmca` |
+| `$videobase->uploads()` | `upload`, `target`, `copy` |
+| `$videobase->remoteUploads()` | `create`, `list`, `iterate`, `get`, `wait`, `slots`, `retryFailed`, `deleteFailed`, `deleteAll`, `delete` |
+| `$videobase->folders()` | `list`, `create`, `rename`, `delete` |
+| `$videobase->videos()` | `list`, `iterate`, `get`, `encoding`, `waitForEncoding`, `rename`, `move`, `setSkipIntro`, `setThumbnail`, `deleteThumbnail` |
+| `$videobase->subtitles()` | `list`, `upload`, `addFromUrl`, `delete` |
+
+Every method returns the response body of its API operation as an array.
